@@ -8,22 +8,61 @@ const pct = (n) => `${(n * 100).toFixed(1).replace('.', ',')} %`;
 const odds = (n) => Number(n).toFixed(2);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtDate = (iso) => (iso ? new Date(iso.length === 10 ? iso + 'T12:00:00' : iso).toLocaleDateString('fr-FR') : '');
-const signed = (n) => `<span class="${n > 0 ? 'pos arrow-up' : n < 0 ? 'neg arrow-down' : ''}">${n > 0 ? '+' : ''}${eur(n)}</span>`;
+const signed = (n) => `<span class="${n > 0 ? 'pos' : n < 0 ? 'neg' : ''}">${n > 0 ? '+' : ''}${eur(n)}</span>`;
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const metaOf = (b) => [b.sport, b.bookmaker, fmtDate(b.placedAt)].filter(Boolean).map(esc).join(', ');
 
-const state = { bets: [], settings: {}, tab: 'new', selected: null, unsub: [] };
+const state = { bets: [], settings: {}, tab: 'new', selected: null, unsub: [], retry: {} };
 
 /* ---------- Boot & auth ---------- */
 function show(id) {
   for (const s of ['#setup-screen', '#login-screen', '#app']) $(s).classList.toggle('hidden', s !== id);
 }
 
+function stopWatching() {
+  state.unsub.forEach((u) => u && u());
+  state.unsub = [];
+  Object.values(state.retry).forEach(clearTimeout);
+  state.retry = {};
+}
+
+// Live listener that reconnects by itself if Firestore errors out
+// (e.g. database or rules not ready yet). Without this, one error kills it
+// and new bets only show after a page refresh.
+function watch(key, subscribe, onData) {
+  const start = () => {
+    const unsub = subscribe(
+      (data) => { setConn(key, null); onData(data); },
+      (err) => {
+        console.error(`[gamble-world] ${key} listener`, err);
+        setConn(key, err);
+        state.retry[key] = setTimeout(start, 4000);
+      },
+    );
+    state.unsub.push(unsub);
+  };
+  start();
+}
+
+const connErrors = {};
+function setConn(key, err) {
+  if (err) connErrors[key] = err; else delete connErrors[key];
+  const first = Object.values(connErrors)[0];
+  const el = $('#conn-banner');
+  if (!first) { el.classList.add('hidden'); return; }
+  const hint = first.code === 'permission-denied'
+    ? 'Check the Firestore rules in the Firebase console.'
+    : 'Check your connection and that the Firestore database exists.';
+  el.textContent = `Can't reach your bets (${first.code || first.message}). ${hint} Retrying automatically.`;
+  el.classList.remove('hidden');
+}
+
 if (!fb.isConfigured) {
   show('#setup-screen');
 } else {
   fb.onUser((user) => {
-    state.unsub.forEach((u) => u());
-    state.unsub = [];
+    stopWatching();
     if (!user) {
       $('#user-box').classList.add('hidden');
       show('#login-screen');
@@ -32,27 +71,25 @@ if (!fb.isConfigured) {
     $('#user-name').textContent = user.displayName || user.email;
     $('#user-box').classList.remove('hidden');
     show('#app');
-    const onErr = (e) => toast(`Database error: ${e.code || e.message}`);
-    state.unsub.push(fb.watchBets((bets) => { state.bets = bets; renderAll(); }, onErr));
-    state.unsub.push(fb.watchSettings((s) => { state.settings = s; fillSettings(); renderAll(); }, onErr));
+    watch('bets', fb.watchBets, (bets) => { state.bets = bets; renderAll(); });
+    watch('settings', fb.watchSettings, (s) => { state.settings = s; fillSettings(); renderAll(); });
   });
 }
 
 $('#login-btn').addEventListener('click', async () => {
   $('#login-error').textContent = '';
-  try { await fb.login(); } catch (e) { $('#login-error').textContent = e.code || e.message; }
+  try { await fb.login(); } catch (e) { $('#login-error').textContent = `Sign-in failed: ${e.code || e.message}`; }
 });
 $('#logout-btn').addEventListener('click', () => fb.logout());
 
 /* ---------- Tabs ---------- */
-document.querySelectorAll('.tab').forEach((btn) =>
-  btn.addEventListener('click', () => {
-    state.tab = btn.dataset.tab;
-    document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b === btn));
-    document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('hidden', p.id !== `tab-${state.tab}`));
-    if (state.tab === 'perf') renderPerf();
-  }),
-);
+function goTab(name) {
+  state.tab = name;
+  document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('hidden', p.id !== `tab-${name}`));
+  if (name === 'perf') renderPerf();
+}
+document.querySelectorAll('.tab').forEach((btn) => btn.addEventListener('click', () => goTab(btn.dataset.tab)));
 
 /* ---------- New bet ---------- */
 const form = $('#bet-form');
@@ -67,11 +104,18 @@ function updatePotential() {
 form.stake.addEventListener('input', updatePotential);
 form.odds.addEventListener('input', updatePotential);
 
-form.addEventListener('submit', async (e) => {
+function formMsg(text, isErr = false) {
+  const m = $('#form-msg');
+  m.textContent = text;
+  m.classList.toggle('err', isErr);
+}
+
+form.addEventListener('submit', (e) => {
   e.preventDefault();
   const stake = parseFloat(form.stake.value);
   const o = parseFloat(form.odds.value);
-  if (!(stake > 0) || !(o > 1)) { $('#form-msg').textContent = 'Stake must be > 0 and odds > 1.'; return; }
+  if (!(stake > 0)) return formMsg('Enter a stake above 0 €.', true);
+  if (!(o > 1)) return formMsg('Enter odds above 1.00.', true);
   const bet = {
     label: form.label.value.trim(),
     sport: form.sport.value.trim() || 'Other',
@@ -80,44 +124,49 @@ form.addEventListener('submit', async (e) => {
     odds: Math.round(o * 100) / 100,
     placedAt: form.placedAt.value || today(),
   };
-  const btn = form.querySelector('button[type=submit]');
-  btn.disabled = true;
   try {
-    await fb.addBet(bet);
-    form.reset();
-    form.placedAt.value = today();
-    form.sport.value = bet.sport;
-    updatePotential();
-    $('#form-msg').textContent = `Bet placed: ${bet.label} (${eur(bet.stake)} @ ${odds(bet.odds)}). It is now in Pending.`;
+    const { write } = fb.addBet(bet);
+    write.catch((err) => {
+      formMsg(`The bet "${bet.label}" wasn't saved: ${err.code || err.message}.`, true);
+      toast('Bet not saved');
+    });
   } catch (err) {
-    $('#form-msg').textContent = `Error: ${err.code || err.message}`;
-  } finally {
-    btn.disabled = false;
+    return formMsg(`The bet wasn't saved: ${err.code || err.message}.`, true);
   }
+  form.reset();
+  form.placedAt.value = today();
+  form.sport.value = bet.sport === 'Other' ? '' : bet.sport;
+  updatePotential();
+  formMsg(`Bet placed: ${bet.label}, ${eur(bet.stake)} at ${odds(bet.odds)}. It's waiting in Pending.`);
+  form.label.focus();
 });
 
 /* ---------- Rendering ---------- */
 function renderAll() {
   const st = computeStats(state.bets, state.settings);
-  renderSummary(st);
+  renderScoreboard(st);
   renderBanner();
   renderPending(st);
   renderOver();
   if (state.tab === 'perf') renderPerf(st);
 }
 
-function stat(label, value, sub = '', cls = '') {
-  return `<div class="stat ${cls}"><div class="label">${label}</div><div class="value">${value}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
+function cell(label, value, sub = '', cls = '') {
+  return `<div class="sb-cell ${cls}"><div class="sb-label">${label}</div><div class="sb-value">${value}</div>${sub ? `<div class="sb-sub">${sub}</div>` : ''}</div>`;
 }
 
-function renderSummary(st) {
-  $('#summary').innerHTML = [
-    stat('Balance', eur(st.balance), `start ${eur(st.startingBankroll)}`, 'hero'),
-    stat('Net profit', signed(st.netProfit), `ROI ${pct(st.roi)}`),
-    stat('Win rate', st.settledCount ? pct(st.winRate) : '–', `${st.wonCount} W · ${st.lostCount} L`),
-    stat('At stake', eur(st.atStake), `${st.pendingCount} pending`),
+function renderScoreboard(st) {
+  $('#scoreboard').innerHTML = [
+    cell('Balance', eur(st.balance), `Started at ${eur(st.startingBankroll)}, ${st.netProfit >= 0 ? 'up' : 'down'} ${eur(Math.abs(st.netProfit))}`, 'hero'),
+    `<div class="sb-cell"><div class="sb-label">Won : Lost</div>
+      <div class="score"><span class="sb-value pos">${st.wonCount}</span><span class="colon">:</span><span class="sb-value neg">${st.lostCount}</span></div>
+      <div class="sb-sub">${st.settledCount ? `${pct(st.winRate)} win rate` : 'No settled bets yet'}</div></div>`,
+    cell('ROI', st.totalStaked ? `<span class="${st.roi >= 0 ? 'pos' : 'neg'}">${pct(st.roi)}</span>` : '–', `on ${eur(st.totalStaked)} staked`),
+    cell('At stake', eur(st.atStake), `${st.pendingCount} pending`),
   ].join('');
-  $('#pending-badge').textContent = st.pendingCount;
+  const badge = $('#pending-badge');
+  badge.textContent = st.pendingCount;
+  badge.classList.toggle('zero', st.pendingCount === 0);
 }
 
 function renderBanner() {
@@ -125,10 +174,10 @@ function renderBanner() {
   const res = monthResult(state.bets);
   const banner = $('#limit-banner');
   if (limit > 0 && -res >= limit) {
-    banner.innerHTML = `⚠ Monthly loss limit reached: you are down ${eur(-res)} this month (limit ${eur(limit)}). Time to take a break.`;
+    banner.textContent = `Monthly loss limit reached: you're down ${eur(-res)} this month, and your limit is ${eur(limit)}. Time to take a break.`;
     banner.classList.remove('hidden');
   } else if (limit > 0 && -res >= limit * 0.8) {
-    banner.innerHTML = `⚠ Careful: down ${eur(-res)} this month, ${eur(limit + res)} left before your ${eur(limit)} limit.`;
+    banner.textContent = `Careful: you're down ${eur(-res)} this month. ${eur(limit + res)} left before your ${eur(limit)} limit.`;
     banner.classList.remove('hidden');
   } else {
     banner.classList.add('hidden');
@@ -139,15 +188,19 @@ function renderPending(st) {
   const pending = state.bets
     .filter((b) => b.status === 'pending')
     .sort((a, b) => (b.placedAt || '').localeCompare(a.placedAt || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
-  $('#pending-total').innerHTML = `${eur(st.atStake)} at stake · potential payout <b>${eur(st.potentialPayout)}</b>`;
+  $('#pending-total').innerHTML = pending.length
+    ? `${eur(st.atStake)} at stake, ${eur(st.potentialPayout)} if everything wins`
+    : '';
   $('#pending-list').innerHTML = pending.length
     ? pending.map((b) => `
-      <button class="bet-card" data-id="${b.id}">
+      <button class="slip bet-slip" data-id="${b.id}">
         <div class="title">${esc(b.label)}</div>
-        <div class="meta">${esc(b.sport)}${b.bookmaker ? ' · ' + esc(b.bookmaker) : ''} · ${fmtDate(b.placedAt)}</div>
-        <div class="nums"><span>${eur(b.stake)} @ ${odds(b.odds)}</span><b>→ ${eur(b.stake * b.odds)}</b></div>
+        <div class="meta">${metaOf(b)}</div>
+        <div class="slip-tear"></div>
+        <div class="line"><span>${eur(b.stake)} at ${odds(b.odds)}</span><b>${eur(b.stake * b.odds)}</b></div>
+        <span class="hint">Click to settle</span>
       </button>`).join('')
-    : '<p class="muted empty">No pending bets. Place one in “New bet”.</p>';
+    : '<p class="empty">No pending bets. Place one from New bet and it shows up here.</p>';
 }
 
 function renderOver() {
@@ -169,11 +222,11 @@ function renderOver() {
       <td>${esc(b.sport)}</td>
       <td class="num">${eur(b.stake)}</td>
       <td class="num">${odds(b.odds)}</td>
-      <td><span class="pill ${b.status}">${b.status === 'won' ? 'Won' : 'Lost'}</span></td>
+      <td><span class="ink-stamp ${b.status}">${b.status === 'won' ? 'WON' : 'LOST'}</span></td>
       <td class="num">${signed(profitOf(b))}</td>
       <td><div class="row-actions">
-        <button class="btn ghost small" data-reopen="${b.id}" title="Move back to pending">↺</button>
-        <button class="btn ghost small danger-text" data-del="${b.id}" title="Delete">🗑</button>
+        <button class="btn quiet" data-reopen="${b.id}">Back to pending</button>
+        <button class="btn quiet" data-del="${b.id}">Delete</button>
       </div></td>
     </tr>`).join('');
 }
@@ -184,57 +237,63 @@ $('#over-body').addEventListener('click', async (e) => {
   const reopen = e.target.closest('[data-reopen]');
   const del = e.target.closest('[data-del]');
   try {
-    if (reopen) { await fb.reopenBet(reopen.dataset.reopen); toast('Bet moved back to Pending'); }
+    if (reopen) { await fb.reopenBet(reopen.dataset.reopen); toast('Moved back to Pending'); }
     if (del) {
       if (del.dataset.armed) { await fb.removeBet(del.dataset.del); toast('Bet deleted'); }
-      else { del.dataset.armed = '1'; del.textContent = 'Sure?'; setTimeout(() => { delete del.dataset.armed; del.textContent = '🗑'; }, 3000); }
+      else {
+        del.dataset.armed = '1'; del.classList.add('armed'); del.textContent = 'Confirm delete';
+        setTimeout(() => { delete del.dataset.armed; del.classList.remove('armed'); del.textContent = 'Delete'; }, 3000);
+      }
     }
   } catch (err) { toast(`Error: ${err.code || err.message}`); }
 });
 
+function kpi(label, value, sub = '') {
+  return `<div class="kpi"><div class="sb-label">${label}</div><div class="sb-value">${value}</div>${sub ? `<div class="sb-sub">${sub}</div>` : ''}</div>`;
+}
+
 function renderPerf(st = computeStats(state.bets, state.settings)) {
   const s = st.streaks;
-  const cur = s.current ? `${s.current.count} ${s.current.type === 'won' ? 'win' : 'loss'}${s.current.count > 1 ? (s.current.type === 'won' ? 's' : 'es') : ''}` : '–';
+  const plural = (n, w) => `${n} ${w}${n > 1 ? (w === 'loss' ? 'es' : 's') : ''}`;
+  const cur = s.current ? plural(s.current.count, s.current.type === 'won' ? 'win' : 'loss') : '–';
   const edge = st.winRate - st.avgImplied;
+  const has = st.settledCount > 0;
   $('#kpi-grid').innerHTML = [
-    stat('Balance', eur(st.balance), `start ${eur(st.startingBankroll)}`, 'hero'),
-    stat('Net profit', signed(st.netProfit)),
-    stat('ROI', st.totalStaked ? `<span class="${st.roi >= 0 ? 'pos' : 'neg'}">${pct(st.roi)}</span>` : '–', 'profit ÷ total staked'),
-    stat('Total staked', eur(st.totalStaked), `returned ${eur(st.totalReturned)}`),
-    stat('Bets', st.count, `${st.wonCount} won · ${st.lostCount} lost · ${st.pendingCount} pending`),
-    stat('Win rate', st.settledCount ? pct(st.winRate) : '–',
-      st.settledCount ? `break-even needs ${pct(st.avgImplied)}` : ''),
-    stat('Edge vs odds', st.settledCount ? `<span class="${edge >= 0 ? 'pos' : 'neg'}">${edge >= 0 ? '+' : ''}${(edge * 100).toFixed(1)} pts</span>` : '–', 'win rate − implied probability'),
-    stat('Avg odds', st.settledCount ? odds(st.avgOdds) : '–',
-      st.settledCount ? `won ${st.wonCount ? odds(st.avgOddsWon) : '–'} · lost ${st.lostCount ? odds(st.avgOddsLost) : '–'}` : ''),
-    stat('Avg stake', eur(st.avgStake)),
-    stat('Biggest win', st.wonCount ? signed(st.biggestWin) : '–'),
-    stat('Biggest loss', st.lostCount ? signed(st.biggestLoss) : '–'),
-    stat('Current streak', cur, `best ${s.longestWin} W · worst ${s.longestLoss} L`),
-    stat('At stake now', eur(st.atStake), `potential ${eur(st.potentialPayout)}`),
-    stat('This month', signed(monthResult(state.bets))),
+    kpi('Net profit', signed(st.netProfit), `${eur(st.totalReturned)} returned on ${eur(st.totalStaked)}`),
+    kpi('ROI', has ? `<span class="${st.roi >= 0 ? 'pos' : 'neg'}">${pct(st.roi)}</span>` : '–', 'Profit divided by money staked'),
+    kpi('Win rate', has ? pct(st.winRate) : '–', has ? `You need ${pct(st.avgImplied)} to break even` : ''),
+    kpi('Edge', has ? `<span class="${edge >= 0 ? 'pos' : 'neg'}">${edge >= 0 ? '+' : ''}${(edge * 100).toFixed(1).replace('.', ',')} pts</span>` : '–', 'Win rate minus what the odds imply'),
+    kpi('Bets', st.count, `${st.wonCount} won, ${st.lostCount} lost, ${st.pendingCount} pending`),
+    kpi('Average odds', has ? odds(st.avgOdds) : '–', has ? `Won at ${st.wonCount ? odds(st.avgOddsWon) : '–'}, lost at ${st.lostCount ? odds(st.avgOddsLost) : '–'}` : ''),
+    kpi('Average stake', eur(st.avgStake)),
+    kpi('Biggest win', st.wonCount ? signed(st.biggestWin) : '–'),
+    kpi('Biggest loss', st.lostCount ? signed(st.biggestLoss) : '–'),
+    kpi('Current streak', cur, `Best run ${plural(s.longestWin, 'win')}, worst run ${plural(s.longestLoss, 'loss')}`),
+    kpi('This month', signed(monthResult(state.bets))),
+    kpi('At stake now', eur(st.atStake), `${eur(st.potentialPayout)} if everything wins`),
   ].join('');
 
   const total = st.wonCount + st.lostCount;
   const wp = total ? (st.wonCount / total) * 100 : 0;
   $('#wl-split').innerHTML = total ? `
-    <div class="split-big">${pct(st.winRate)} <span class="muted" style="font-size:1rem;font-weight:400">won</span></div>
+    <div class="split-big">${pct(st.winRate)}</div>
+    <div class="muted">of settled bets won</div>
     <div class="split-bar" role="img" aria-label="${st.wonCount} won, ${st.lostCount} lost">
-      <div style="flex:${wp};background:#338ced" title="Won: ${st.wonCount}"></div>
-      <div style="flex:${100 - wp};background:#eb6263" title="Lost: ${st.lostCount}"></div>
+      <div style="flex:${wp};background:#338ced"></div>
+      <div style="flex:${100 - wp};background:#eb6263"></div>
     </div>
     <div class="split-legend">
-      <span><span class="dot" style="background:#338ced"></span>Won ${st.wonCount} · ${eur(st.totalReturned)} returned</span>
-      <span><span class="dot" style="background:#eb6263"></span>Lost ${st.lostCount} · ${eur(st.lostStaked)} lost</span>
-    </div>` : '<p class="muted">No settled bets yet.</p>';
+      <span><span class="dot" style="background:#338ced"></span>${st.wonCount} won, ${eur(st.totalReturned)} paid out</span>
+      <span><span class="dot" style="background:#eb6263"></span>${st.lostCount} lost, ${eur(st.lostStaked)} gone</span>
+    </div>` : '<p class="muted">Settle your first bet to see this.</p>';
 
-  $('#odds-note').textContent = 'Break-even win rate = 1 ÷ odds: 67% at 1.50, 50% at 2.00, 33% at 3.00.';
+  $('#odds-note').textContent = 'To break even you need a win rate of 1 ÷ odds: 67% at 1.50, 50% at 2.00, 33% at 3.00.';
   renderCharts(state.bets, state.settings);
 }
 
 /* ---------- Settle modal ---------- */
 $('#pending-list').addEventListener('click', (e) => {
-  const card = e.target.closest('.bet-card');
+  const card = e.target.closest('.bet-slip');
   if (card) openModal(card.dataset.id);
 });
 
@@ -244,39 +303,48 @@ function openModal(id) {
   state.selected = id;
   $('#modal-bet').innerHTML = `
     <div class="title" id="modal-title">${esc(b.label)}</div>
-    <div class="muted">${esc(b.sport)}${b.bookmaker ? ' · ' + esc(b.bookmaker) : ''} · ${fmtDate(b.placedAt)}</div>
-    <div class="nums">
+    <div class="meta">${metaOf(b)}</div>
+    <div class="slip-tear"></div>
+    <div class="figs">
       <div><small>Stake</small><b>${eur(b.stake)}</b></div>
       <div><small>Odds</small><b>${odds(b.odds)}</b></div>
       <div><small>Payout</small><b>${eur(b.stake * b.odds)}</b></div>
     </div>`;
+  $('#stamp').className = 'stamp hidden';
+  setBusy(false);
   resetDelete();
   $('#modal').classList.remove('hidden');
   $('#btn-winner').focus();
 }
 function closeModal() { $('#modal').classList.add('hidden'); state.selected = null; }
-function resetDelete() { const d = $('#btn-delete'); delete d.dataset.armed; d.textContent = 'Delete this bet'; }
+function resetDelete() { const d = $('#btn-delete'); delete d.dataset.armed; d.classList.remove('armed'); d.textContent = 'Delete this bet'; }
+function setBusy(b) { ['#btn-winner', '#btn-loser', '#btn-delete'].forEach((s) => ($(s).disabled = b)); }
 
-async function settle(won) {
+function settle(won) {
   const id = state.selected;
   const b = state.bets.find((x) => x.id === id);
-  closeModal();
-  try {
-    await fb.settleBet(id, won);
-    toast(won ? `🎉 Winner! +${eur(b.stake * (b.odds - 1))}` : `Lost ${eur(b.stake)}`);
-  } catch (err) { toast(`Error: ${err.code || err.message}`); }
+  if (!b) return;
+  setBusy(true);
+  const stamp = $('#stamp');
+  stamp.textContent = won ? 'WON' : 'LOST';
+  stamp.className = `stamp ${won ? 'won' : 'lost'}`;
+  fb.settleBet(id, won).catch((err) => toast(`Not saved: ${err.code || err.message}`));
+  setTimeout(() => {
+    closeModal();
+    toast(won ? `Won: +${eur(b.stake * (b.odds - 1))} profit` : `Lost: −${eur(b.stake)}`);
+  }, reduceMotion ? 0 : 650);
 }
 $('#btn-winner').addEventListener('click', () => settle(true));
 $('#btn-loser').addEventListener('click', () => settle(false));
 $('#modal-close').addEventListener('click', closeModal);
 $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.selected) closeModal(); });
-$('#btn-delete').addEventListener('click', async (e) => {
+$('#btn-delete').addEventListener('click', (e) => {
   const d = e.currentTarget;
-  if (!d.dataset.armed) { d.dataset.armed = '1'; d.textContent = 'Click again to confirm delete'; return; }
+  if (!d.dataset.armed) { d.dataset.armed = '1'; d.classList.add('armed'); d.textContent = 'Click again to delete'; return; }
   const id = state.selected;
   closeModal();
-  try { await fb.removeBet(id); toast('Bet deleted'); } catch (err) { toast(`Error: ${err.code || err.message}`); }
+  fb.removeBet(id).then(() => toast('Bet deleted')).catch((err) => toast(`Error: ${err.code || err.message}`));
 });
 
 /* ---------- Settings ---------- */
@@ -293,9 +361,9 @@ sForm.addEventListener('submit', async (e) => {
       startingBankroll: parseFloat(sForm.startingBankroll.value) || 0,
       monthlyLossLimit: parseFloat(sForm.monthlyLossLimit.value) || 0,
     });
-    $('#settings-msg').textContent = 'Saved.';
+    $('#settings-msg').textContent = 'Settings saved.';
     setTimeout(() => ($('#settings-msg').textContent = ''), 2500);
-  } catch (err) { $('#settings-msg').textContent = `Error: ${err.code || err.message}`; }
+  } catch (err) { $('#settings-msg').textContent = `Settings not saved: ${err.code || err.message}`; }
 });
 
 $('#export-btn').addEventListener('click', () => {

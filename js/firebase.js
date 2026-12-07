@@ -3,7 +3,7 @@ import {
   getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {
-  getFirestore, collection, doc, addDoc, updateDoc, deleteDoc, setDoc,
+  getFirestore, collection, doc, updateDoc, deleteDoc, setDoc,
   onSnapshot, deleteField,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import { firebaseConfig } from './firebase-config.js';
@@ -36,8 +36,13 @@ export function watchSettings(cb, onError) {
   return onSnapshot(settingsDoc(), (snap) => cb(snap.exists() ? snap.data() : {}), onError);
 }
 
-export const addBet = (bet) =>
-  addDoc(betsCol(), { ...bet, status: 'pending', createdAt: new Date().toISOString() });
+// Returns immediately: the listener shows the bet right away (local write);
+// `write` resolves when the server confirms, or rejects on error.
+export function addBet(bet) {
+  const ref = doc(betsCol());
+  const write = setDoc(ref, { ...bet, status: 'pending', createdAt: new Date().toISOString() });
+  return { id: ref.id, write };
+}
 
 export const settleBet = (id, won) =>
   updateDoc(betDoc(id), { status: won ? 'won' : 'lost', settledAt: new Date().toISOString() });

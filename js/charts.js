@@ -5,8 +5,8 @@ const C = {
   pos: '#338ced',
   neg: '#eb6263',
   neutral: '#6b6b6b',
-  grid: '#2a2a2a',
-  text: '#9c9c9c',
+  grid: '#24503f',
+  text: '#a9bcb1',
 };
 
 const eur = (n) => n.toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
@@ -20,7 +20,7 @@ function baseOptions(yFmt) {
     interaction: { mode: 'index', intersect: false },
     plugins: {
       legend: { display: false }, // single series: the caption names it
-      tooltip: { backgroundColor: '#000', borderColor: '#2e2f33', borderWidth: 1, padding: 10 },
+      tooltip: { backgroundColor: '#08170f', borderColor: '#2b5a47', borderWidth: 1, padding: 10 },
     },
     scales: {
       x: { grid: { display: false }, ticks: { color: C.text, maxRotation: 0, autoSkip: true } },
@@ -55,7 +55,7 @@ function profitBars(id, rows) {
 }
 
 export function renderCharts(bets, settings) {
-  Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+  Chart.defaults.font.family = 'Barlow, system-ui, sans-serif';
 
   // Balance over time
   const series = balanceSeries(bets, settings.startingBankroll);

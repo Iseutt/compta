@@ -4,22 +4,26 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>GAMBLE WORLD</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎲</text></svg>" />
+  <meta name="theme-color" content="#0f2b21" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎟️</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Big+Shoulders+Display:wght@600;800;900&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/style.css" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </head>
 <body>
   <header class="topbar">
-    <h1 class="logo">GAMBLE <span>WORLD</span></h1>
+    <h1 class="logo">GAMBLE WORLD</h1>
     <div id="user-box" class="user-box hidden">
       <span id="user-name"></span>
-      <button id="logout-btn" class="btn ghost small">Sign out</button>
+      <button id="logout-btn" class="btn quiet small">Sign out</button>
     </div>
   </header>
 
   <!-- Setup needed (no Firebase config yet) -->
   <section id="setup-screen" class="center-screen hidden">
-    <div class="card narrow">
+    <div class="slip narrow">
       <h2>Almost ready</h2>
       <p>Firebase isn't configured yet. Paste your Firebase web config into <code>js/firebase-config.js</code> (see README).</p>
     </div>
@@ -27,9 +31,10 @@
 
   <!-- Login -->
   <section id="login-screen" class="center-screen hidden">
-    <div class="card narrow">
-      <h2>Welcome to GAMBLE WORLD</h2>
-      <p class="muted">Track every bet. Know where your money goes.</p>
+    <div class="slip narrow login-slip">
+      <p class="slip-kicker">GAMBLE WORLD</p>
+      <h2>Every bet on paper.</h2>
+      <p>Log your stakes, settle your slips, and see exactly where your money goes.</p>
       <button id="login-btn" class="btn primary big">Sign in with Google</button>
       <p id="login-error" class="error"></p>
     </div>
@@ -37,133 +42,150 @@
 
   <!-- App -->
   <main id="app" class="hidden">
+    <div id="conn-banner" class="banner warn hidden" role="status"></div>
     <div id="limit-banner" class="banner hidden" role="alert"></div>
 
-    <section class="summary" id="summary"></section>
+    <section class="scoreboard" id="scoreboard" aria-label="Summary"></section>
 
     <nav class="tabs" role="tablist">
       <button class="tab active" data-tab="new">New bet</button>
       <button class="tab" data-tab="pending">Pending <span class="badge" id="pending-badge">0</span></button>
-      <button class="tab" data-tab="over">Over</button>
+      <button class="tab" data-tab="over">History</button>
       <button class="tab" data-tab="perf">Performance</button>
       <button class="tab" data-tab="settings">Settings</button>
     </nav>
 
     <!-- New bet -->
     <section class="panel" id="tab-new">
-      <form id="bet-form" class="card form-grid" autocomplete="off">
-        <label class="span2">Bet / match
-          <input name="label" required maxlength="120" placeholder="e.g. PSG to win vs OM" />
-        </label>
-        <label>Sport
-          <input name="sport" list="sports" maxlength="40" placeholder="Football" />
-          <datalist id="sports">
-            <option>Football</option><option>Tennis</option><option>Basketball</option>
-            <option>Rugby</option><option>Hockey</option><option>MMA</option>
-            <option>Formula 1</option><option>Esports</option><option>Other</option>
-          </datalist>
-        </label>
-        <label><span>Bookmaker <span class="muted">(optional)</span></span>
-          <input name="bookmaker" maxlength="40" placeholder="Winamax, Betclic…" />
-        </label>
-        <label>Stake (€)
-          <input name="stake" type="number" min="0.01" step="0.01" required placeholder="10" />
-        </label>
-        <label>Odds
-          <input name="odds" type="number" min="1.01" step="0.01" required placeholder="1.85" />
-        </label>
-        <label>Date
-          <input name="placedAt" type="date" required />
-        </label>
-        <div class="potential">
-          Potential payout <strong id="potential-payout">0,00 €</strong>
-          <span class="muted">profit <span id="potential-profit">0,00 €</span></span>
+      <form id="bet-form" class="slip form-slip" autocomplete="off">
+        <div class="slip-head">
+          <span class="slip-kicker">New slip</span>
+          <span class="slip-date"><input name="placedAt" type="date" required aria-label="Date" /></span>
         </div>
-        <button type="submit" class="btn primary span2">Place bet</button>
-        <p id="form-msg" class="span2 form-msg"></p>
+        <label class="field">
+          <span>Bet or match</span>
+          <input name="label" required maxlength="120" placeholder="PSG to win against OM" />
+        </label>
+        <div class="row2">
+          <label class="field">
+            <span>Sport</span>
+            <input name="sport" list="sports" maxlength="40" placeholder="Football" />
+            <datalist id="sports">
+              <option>Football</option><option>Tennis</option><option>Basketball</option>
+              <option>Rugby</option><option>Hockey</option><option>MMA</option>
+              <option>Formula 1</option><option>Esports</option><option>Other</option>
+            </datalist>
+          </label>
+          <label class="field">
+            <span>Bookmaker <em>optional</em></span>
+            <input name="bookmaker" maxlength="40" placeholder="Winamax, Betclic…" />
+          </label>
+        </div>
+        <div class="row2">
+          <label class="field">
+            <span>Stake (€)</span>
+            <input name="stake" type="number" inputmode="decimal" min="0.01" step="0.01" required placeholder="10" />
+          </label>
+          <label class="field">
+            <span>Odds</span>
+            <input name="odds" type="number" inputmode="decimal" min="1.01" step="0.01" required placeholder="1.85" />
+          </label>
+        </div>
+        <div class="slip-tear" aria-hidden="true"></div>
+        <div class="slip-total">
+          <span>Potential payout</span>
+          <strong id="potential-payout">0,00 €</strong>
+          <small>profit <span id="potential-profit">0,00 €</span></small>
+        </div>
+        <button type="submit" class="btn primary block">Place bet</button>
+        <p id="form-msg" class="form-msg" role="status"></p>
       </form>
     </section>
 
     <!-- Pending -->
     <section class="panel hidden" id="tab-pending">
       <div class="panel-head">
-        <h2>Pending bets</h2>
-        <div class="muted" id="pending-total"></div>
+        <h2>Pending slips</h2>
+        <p class="muted" id="pending-total"></p>
       </div>
-      <p class="muted hint">Click a bet to settle it.</p>
-      <div id="pending-list" class="bet-list"></div>
+      <div id="pending-list" class="slip-grid"></div>
     </section>
 
-    <!-- Over -->
+    <!-- History -->
     <section class="panel hidden" id="tab-over">
       <div class="panel-head">
-        <h2>Settled bets</h2>
+        <h2>History</h2>
         <div class="filters">
-          <select id="filter-status">
+          <select id="filter-status" aria-label="Filter by result">
             <option value="all">All results</option>
             <option value="won">Won</option>
             <option value="lost">Lost</option>
           </select>
-          <select id="filter-sport"><option value="all">All sports</option></select>
+          <select id="filter-sport" aria-label="Filter by sport"><option value="all">All sports</option></select>
         </div>
       </div>
       <div class="table-wrap">
         <table class="bets-table">
           <thead><tr>
             <th>Date</th><th>Bet</th><th>Sport</th><th class="num">Stake</th>
-            <th class="num">Odds</th><th>Result</th><th class="num">Profit</th><th></th>
+            <th class="num">Odds</th><th>Result</th><th class="num">Profit</th><th><span class="sr">Actions</span></th>
           </tr></thead>
           <tbody id="over-body"></tbody>
         </table>
+        <p id="over-empty" class="empty hidden">No settled bets yet. Settle a slip from Pending and it lands here.</p>
       </div>
-      <p id="over-empty" class="muted empty hidden">No settled bets yet.</p>
     </section>
 
     <!-- Performance -->
     <section class="panel hidden" id="tab-perf">
       <div id="kpi-grid" class="kpi-grid"></div>
       <div class="chart-grid">
-        <figure class="card chart-card wide">
+        <figure class="chart-card wide">
           <figcaption>Balance over time</figcaption>
-          <div class="chart-box"><canvas id="chart-balance"></canvas></div>
+          <div class="chart-box"><canvas id="chart-balance" aria-label="Balance over time"></canvas></div>
         </figure>
-        <figure class="card chart-card">
-          <figcaption>Win / loss split</figcaption>
+        <figure class="chart-card">
+          <figcaption>Won and lost</figcaption>
           <div id="wl-split"></div>
         </figure>
-        <figure class="card chart-card">
-          <figcaption>Profit by month (€)</figcaption>
-          <div class="chart-box"><canvas id="chart-month"></canvas></div>
+        <figure class="chart-card">
+          <figcaption>Profit by month</figcaption>
+          <div class="chart-box"><canvas id="chart-month" aria-label="Profit by month"></canvas></div>
         </figure>
-        <figure class="card chart-card">
-          <figcaption>Profit by sport (€)</figcaption>
-          <div class="chart-box"><canvas id="chart-sport"></canvas></div>
+        <figure class="chart-card">
+          <figcaption>Profit by sport</figcaption>
+          <div class="chart-box"><canvas id="chart-sport" aria-label="Profit by sport"></canvas></div>
         </figure>
-        <figure class="card chart-card">
+        <figure class="chart-card">
           <figcaption>Win rate by odds range</figcaption>
-          <div class="chart-box"><canvas id="chart-odds"></canvas></div>
-          <p class="muted small-note" id="odds-note"></p>
+          <div class="chart-box"><canvas id="chart-odds" aria-label="Win rate by odds range"></canvas></div>
+          <p class="note" id="odds-note"></p>
         </figure>
       </div>
     </section>
 
     <!-- Settings -->
     <section class="panel hidden" id="tab-settings">
-      <form id="settings-form" class="card form-grid">
-        <label>Starting bankroll (€)
-          <input name="startingBankroll" type="number" min="0" step="0.01" placeholder="100" />
-        </label>
-        <label><span>Monthly loss limit (€) <span class="muted">(optional)</span></span>
-          <input name="monthlyLossLimit" type="number" min="0" step="0.01" placeholder="50" />
-        </label>
-        <p class="muted span2">When your losses this month reach the limit, a red warning appears at the top.</p>
-        <button type="submit" class="btn primary span2">Save settings</button>
-        <p id="settings-msg" class="span2 form-msg"></p>
+      <form id="settings-form" class="settings-card">
+        <h2>Bankroll</h2>
+        <div class="row2">
+          <label class="field">
+            <span>Starting bankroll (€)</span>
+            <input name="startingBankroll" type="number" min="0" step="0.01" placeholder="100" />
+          </label>
+          <label class="field">
+            <span>Monthly loss limit (€) <em>optional</em></span>
+            <input name="monthlyLossLimit" type="number" min="0" step="0.01" placeholder="50" />
+          </label>
+        </div>
+        <p class="muted">When this month's losses reach the limit, a red warning shows at the top of every page.</p>
+        <button type="submit" class="btn primary">Save settings</button>
+        <p id="settings-msg" class="form-msg" role="status"></p>
       </form>
-      <div class="card">
-        <h3>Backup</h3>
-        <p class="muted">Download all your bets as a JSON file.</p>
-        <button id="export-btn" class="btn ghost">Export bets</button>
+      <div class="settings-card">
+        <h2>Backup</h2>
+        <p class="muted">Download every bet and your settings as a JSON file.</p>
+        <button id="export-btn" class="btn quiet">Export bets</button>
       </div>
     </section>
   </main>
@@ -172,16 +194,19 @@
   <div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <div class="modal-box">
       <button class="modal-close" id="modal-close" aria-label="Close">×</button>
-      <div id="modal-bet"></div>
-      <div class="modal-actions">
-        <button class="btn win" id="btn-winner">✓ Winner</button>
-        <button class="btn lose" id="btn-loser">✗ Loser</button>
+      <div class="slip modal-slip">
+        <div id="modal-bet"></div>
+        <div id="stamp" class="stamp hidden" aria-hidden="true"></div>
       </div>
-      <button class="btn ghost small danger-text" id="btn-delete">Delete this bet</button>
+      <div class="modal-actions">
+        <button class="btn win" id="btn-winner">Winner</button>
+        <button class="btn lose" id="btn-loser">Loser</button>
+      </div>
+      <button class="btn link" id="btn-delete">Delete this bet</button>
     </div>
   </div>
 
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" class="toast hidden" role="status"></div>
 
   <script type="module" src="js/app.js"></script>
 </body>
